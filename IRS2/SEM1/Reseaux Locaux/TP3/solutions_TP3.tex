@@ -1,0 +1,66 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,showstringspaces=false,columns=fullflexible,keywordstyle=\color{blue!70!black},commentstyle=\color{green!40!black},numbers=none,aboveskip=5pt,belowskip=7pt}
+\title{Solutions des travaux pratiques de réseaux locaux}
+\author{Mohamed Habib Abid\\IRS 2}
+\date{Année universitaire 2026--2027}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{TP3 -- Spanning Tree}
+\subsection{État initial et configuration}
+Au démarrage, \texttt{show vlan brief} confirme les VLAN par défaut et l'affectation initiale des ports au VLAN 1. Les ports peuvent ensuite être coupés, puis seuls les ports utilisés sont activés en mode access ou trunk selon le câblage. Exemple à appliquer sur chaque commutateur en adaptant le nom et les ports :
+\begin{lstlisting}
+enable
+configure terminal
+hostname Comm1
+enable secret class
+no ip domain-lookup
+line console 0
+ password cisco
+ login
+exit
+line vty 0 15
+ password cisco
+ login
+exit
+interface range fa0/1-24
+ shutdown
+interface range gi0/1-2
+ shutdown
+! Activer les interfaces réellement raccordées; exemple Comm2 :
+interface range fa0/6, fa0/11, fa0/18
+ switchport mode access
+ no shutdown
+interface range fa0/1-2
+ switchport mode trunk
+ no shutdown
+interface vlan 1
+ ip address 172.17.10.11 255.255.255.0
+ no shutdown
+end
+copy running-config startup-config
+\end{lstlisting}
+Attribuer \texttt{.11}, \texttt{.12} et \texttt{.13} aux interfaces VLAN 1 de Comm1, Comm2 et Comm3. Les quatre PC utilisent le masque \texttt{/24}, les adresses données dans l'énoncé et la passerelle \texttt{172.17.10.1} (bien qu'aucun routeur de cette passerelle ne soit configuré dans les tâches montrées, les communications au sein du même /24 n'en dépendent pas). Les pings des commutateurs et des PC doivent aboutir si ports, trunks et câbles correspondent au schéma.
+
+\subsection{Élection STP et questions 7--8}
+Sur chaque commutateur, \texttt{show spanning-tree vlan 1} affiche l'ID du pont local et celui du root. En VLAN 1, la priorité par défaut apparaît généralement comme 32769 (priorité 32768 plus l'extension d'ID VLAN 1). La racine est le commutateur ayant le Bridge ID le plus faible : d'abord la priorité, puis l'adresse MAC la plus basse en cas d'égalité. L'énoncé précise que le résultat varie; le nom de la racine et les ports bloqués doivent donc être lus dans les sorties réelles, et ne peuvent pas être déterminés sans le câblage exact et les MAC des trois appareils.
+
+Sur la racine, tous les ports actifs du domaine sont des ports désignés; aucun port de la racine n'est bloqué. Sur chacun des commutateurs non racine, il y a un port racine vers la racine; dans une boucle redondante, un port supplémentaire est bloqué (état \texttt{BLK}/\texttt{alternate} selon IOS). Pour identifier le port bloqué de Comm3, lire la colonne \texttt{Role}/\texttt{Sts} de \texttt{show spanning-tree vlan 1}. \texttt{debug spanning-tree events} affiche les événements et changements de rôle/état STP dans le terminal; l'arrêter par \texttt{undebug all}.
+
+\subsection{Changement de topologie}
+Quand la liaison directe de Comm1 vers Comm2 est coupée, Comm2 perd d'abord ses informations de chemin vers la racine et peut temporairement considérer qu'il est la racine. Après réception d'une BPDU meilleure sur son autre liaison (Fa0/2 dans l'énoncé), il reconnaît de nouveau le pont racine et choisit cette liaison comme chemin de remplacement. Le port de Comm3 qui était bloqué peut alors passer par les états transitoires d'écoute/apprentissage puis en transfert, afin de restaurer la connectivité sans boucle. Les états détaillés sont visibles avec \texttt{show spanning-tree vlan 1} après convergence.
+
+Après convergence, Comm2 transmet via son autre liaison vers le root; Comm3 peut réactiver la liaison qui était redondante. Quand Fa0/1 de Comm1 est réactivé, les BPDUs sont échangées et STP recalcule l'arbre. Après le délai de convergence de l'IOS/du mode STP classique (environ 30 secondes, parfois davantage), la topologie stable revient au chemin préféré et un lien redondant est de nouveau bloqué. Vérifier les rôles et états avec \texttt{show spanning-tree vlan 1}.
+
+\subsection{Modification du coût d'un lien}
+Sur le commutateur non racine dont le port racine doit être ajusté, la commande est \texttt{interface fa0/X} puis \texttt{spanning-tree cost 18}. Elle réduit le coût du chemin annoncé via ce port. Après recalcul, ce chemin peut devenir préférable; le port précédemment bloqué peut être élu port désigné sur son segment. Pour maintenir une topologie sans boucle, le port concurrent de l'autre commutateur non racine devient alors le port bloqué. Le choix compare le coût total vers la racine, puis les Bridge ID et Port ID en cas d'égalité.
+
+La commande \texttt{no spanning-tree cost 18} rétablit le coût par défaut calculé depuis la vitesse du lien. Après convergence, STP revient à l'arbre qui offre le meilleur coût total; les rôles/ports bloqués peuvent reprendre leur état initial. Les valeurs précises du coût et les numéros de port dépendent du modèle, du débit et du schéma Packet Tracer.
+\end{document}

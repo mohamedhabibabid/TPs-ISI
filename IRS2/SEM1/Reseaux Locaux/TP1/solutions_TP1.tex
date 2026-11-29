@@ -1,0 +1,102 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,showstringspaces=false,columns=fullflexible,keywordstyle=\color{blue!70!black},commentstyle=\color{green!40!black},numbers=none,aboveskip=5pt,belowskip=7pt}
+\title{Solutions des travaux pratiques de réseaux locaux}
+\author{Mohamed Habib Abid\\IRS 2}
+\date{Année universitaire 2026--2027}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{TP1 -- Configuration et sécurité d'un commutateur}
+\subsection{Configuration par défaut}
+\begin{enumerate}
+\item Un Catalyst 2960-24TT possède 24 interfaces Fast Ethernet (Fa0/1 à Fa0/24).
+\item Il possède 2 interfaces Gigabit Ethernet (Gi0/1 et Gi0/2).
+\item La plage VTY est 0 à 15 sur ce modèle/IOS. Certains modèles plus anciens n'exposent que 0 à 4.
+\end{enumerate}
+\texttt{show startup-config} indique que la configuration de démarrage est absente car aucune configuration n'a encore été sauvegardée en NVRAM. La configuration courante existe en RAM, mais n'a pas été copiée vers la configuration de démarrage.
+
+\subsection{Version et propriétés d'interface}
+La version IOS, la MAC de base et l'adresse MAC de Fa0/18 sont propres au commutateur. Les relever avec \texttt{show version} et \texttt{show interface fa0/18} (ou \texttt{show interfaces fa0/18}). Ne pas substituer une valeur fictive. Par défaut, le port est administrativement actif; il ne passe à l'état opérationnel \emph{up} qu'avec une liaison physique active vers un périphérique allumé. Les paramètres de vitesse et duplex sont en général \texttt{Auto-duplex, Auto-speed} sur un 2960.
+
+Le fichier IOS se trouve dans la mémoire flash et son nom se termine généralement par \texttt{.bin}; la commande \texttt{dir flash:} permet de le voir.
+
+\subsection{Configuration de base et accès}
+\begin{lstlisting}
+enable
+configure terminal
+hostname Comm1
+enable secret class
+line console 0
+ password cisco
+ login
+exit
+line vty 0 15
+ password passwd
+ login
+exit
+\end{lstlisting}
+\texttt{login} demande au commutateur d'utiliser le mot de passe configuré sur la ligne. Sans cette commande, le mot de passe de ligne ne protège pas l'accès.
+
+\subsection{Interface de gestion et connectivité}
+\begin{lstlisting}
+vlan 99
+exit
+interface vlan 99
+ ip address 172.17.99.11 255.255.255.0
+ no shutdown
+exit
+interface range fa0/1 - 24
+ switchport mode access
+ switchport access vlan 99
+exit
+ip default-gateway 172.17.99.1
+\end{lstlisting}
+L'adresse IP permet l'administration à distance du commutateur (SSH/Telnet, ping, supervision); elle ne sert pas à commuter les trames entre les ports. L'adresse de gestion est \texttt{172.17.99.11/24}. PC1 doit utiliser \texttt{172.17.99.21/24} et la passerelle \texttt{172.17.99.1}. Avec le câble et le VLAN corrects, le ping de PC1 vers \texttt{172.17.99.11} aboutit. Une passerelle n'est nécessaire que pour joindre un autre sous-réseau.
+
+\subsection{Configurations de démarrage}
+Avant la sauvegarde, \texttt{show startup-config} répond que la configuration n'existe pas encore (ou montre l'ancienne configuration). La sauvegarde se fait par \texttt{copy running-config startup-config}. Ensuite \texttt{show startup-config} affiche la configuration copiée; elle sera conservée après redémarrage.
+
+\subsection{Table MAC}
+La table s'affiche avec \texttt{show mac address-table} (l'ancienne syntaxe \texttt{show mac-address-table} fonctionne sur certains IOS). Avant génération de trafic, une entrée dynamique est apprise pour chaque hôte source ayant envoyé une trame, notamment PC1 après un ping. L'adresse de PC1 apparaît sur Fa0/18, VLAN 99; les entrées système/statique du commutateur peuvent aussi figurer dans le total. Le nombre précis dépend du trafic et de l'état du commutateur. Les MAC dynamiques sont celles des hôtes ayant émis du trafic; il faut comparer la valeur avec \texttt{ipconfig /all}.
+
+\texttt{clear mac address-table dynamic} (ou \texttt{clear mac-address-table dynamic}) supprime les entrées dynamiques, mais conserve les entrées statiques. Après un délai ou une nouvelle trame, la MAC source est réapprise et réapparaît comme entrée dynamique.
+
+Pour fixer la MAC réelle relevée sur PC1, remplacer \texttt{xxxx.xxxx.xxxx} par sa valeur Cisco (par exemple \texttt{aaaa.bbbb.cccc}) :
+\begin{lstlisting}
+configure terminal
+mac address-table static aaaa.bbbb.cccc vlan 99 interface fa0/18
+end
+show mac address-table
+configure terminal
+no mac address-table static aaaa.bbbb.cccc vlan 99 interface fa0/18
+end
+\end{lstlisting}
+
+\subsection{Sécurité du port}
+Configuration demandée dans la première partie :
+\begin{lstlisting}
+interface fa0/18
+ switchport mode access
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security violation protect
+\end{lstlisting}
+Deux adresses sécurisées au maximum sont admises. \texttt{protect} abandonne silencieusement les trames d'une MAC non autorisée sans désactiver le port. \texttt{show port-security interface fa0/18} affiche le maximum et le mode de violation.
+
+Après le changement demandé :
+\begin{lstlisting}
+interface fa0/18
+ switchport port-security maximum 1
+ switchport port-security violation shutdown
+\end{lstlisting}
+Oui, le maximum devient 1 et le mode devient \texttt{Shutdown}. PC1, connecté et appris en premier, occupe l'unique entrée sécurisée. Après remplacement par PC2, sa MAC est différente : la violation place le port en état err-disabled/shutdown et PC2 ne peut pas pinguer l'interface VLAN. Le port doit être réactivé après correction (déconnexion du nouvel hôte ou ajustement des MAC autorisées), par \texttt{shutdown} puis \texttt{no shutdown}.
+
+\end{document}
